@@ -1,4 +1,4 @@
-/* 퐁퐁폰 공통 스크립트 - 바닐라 JS, 의존성 없음 */
+/* 중제자 공통 스크립트 - 바닐라 JS, 의존성 없음 */
 (function(){
   'use strict';
   var $ = function(s, r){ return (r || document).querySelector(s); };

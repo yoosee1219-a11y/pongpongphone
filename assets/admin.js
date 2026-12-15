@@ -1,4 +1,4 @@
-/* 퐁퐁폰 관리자 - 서버 없이 GitHub Contents API 로 data/*.js 를 직접 수정
+/* 중제자 관리자 - 서버 없이 GitHub Contents API 로 data/*.js 를 직접 수정
    - 바닐라 JS, 외부 스크립트 없음
    - core: 순수 로직(인코딩 · 파일 파싱/생성 · API 클라이언트). node 테스트에서도 재사용
    - UI: document 가 있을 때만 실행 */
