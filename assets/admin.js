@@ -13,12 +13,16 @@
   core.FILES = {
     products: { path:'data/products.js', key:'products', label:'상품', message:'관리자: 상품 수정' },
     buyback:  { path:'data/buyback.js',  key:'buyback',  label:'매입시세', message:'관리자: 매입시세 수정' },
-    plans:    { path:'data/plans.js',    key:'plans',    label:'요금제', message:'관리자: 요금제 수정' }
+    plans:    { path:'data/plans.js',    key:'plans',    label:'요금제', message:'관리자: 요금제 수정' },
+    reviews:  { path:'data/reviews.js',  key:'reviews',  label:'후기', message:'관리자: 후기 수정' }
   };
+  core.KEYS = Object.keys(core.FILES);
+  core.REVIEW_FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSeuVdwvZ8AV0MP6EA87Cp00jQ309eBzFAytFeyvzE8c8X37wQ/viewform';
   core.EMPTY = {
     products: function(){ return []; },
     buyback: function(){ return { updatedAt:'', items:[] }; },
-    plans: function(){ return { mvno:[], prepaid:[] }; }
+    plans: function(){ return { mvno:[], prepaid:[] }; },
+    reviews: function(){ return []; }
   };
   core.IMAGE_DIR = 'images/products';
 
@@ -113,14 +117,14 @@
     });
   };
   core.uploadImage = function(client, path, b64, message){
-    return client.getSha(path).then(function(sha){ return client.putFile(path, b64, message || ('관리자: 상품 사진 업로드 ' + path), sha); });
+    return client.getSha(path).then(function(sha){ return client.putFile(path, b64, message || ('관리자: 사진 업로드 ' + path), sha); });
   };
   core.newId = function(prefix){ return prefix + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); };
   core.toNum = function(v){ if (v === '' || v == null) return null; var n = Number(String(v).replace(/[^\d.-]/g, '')); return isNaN(n) ? null : n; };
   core.splitTags = function(v){ return Array.isArray(v) ? v : String(v || '').split(/[,\n]/).map(function(s){ return s.trim(); }).filter(Boolean); };
-  core.nextImageName = function(id, images){
+  core.nextImageName = function(id, images, dir){
     var max = 0; (images || []).forEach(function(p){ var m = String(p).match(new RegExp(id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-(\\d+)\\.jpg$')); if (m) max = Math.max(max, Number(m[1])); });
-    return core.IMAGE_DIR + '/' + id + '-' + (max + 1) + '.jpg';
+    return (dir || core.IMAGE_DIR) + '/' + id + '-' + (max + 1) + '.jpg';
   };
 
   /* 스키마: 사장님 라벨 기준. path 는 점 표기(prices.S) 가능 */
@@ -185,7 +189,27 @@
         { key:'note', label:'메모', type:'text', full:true }
       ],
       defaults: function(){ return { id:core.newId('pp'), network:'SKT', name:'', price:null, period:'30일', data:'', call:'', note:'' }; }
+    },
+    reviews: {
+      title:'후기', idPrefix:'r', imageDir:'images/reviews',
+      fields:[
+        { key:'name', label:'작성자 이름 (저장할 때 김*수처럼 자동으로 가려짐)', type:'text', req:true, ph:'예: 김영수', full:true },
+        { key:'type', label:'거래 종류', type:'select', opts:['내폰팔기','내폰사기','알뜰폰','선불폰'], req:true },
+        { key:'rating', label:'별점', type:'select', opts:['5','4','3','2','1'], req:true },
+        { key:'date', label:'후기 받은 날', type:'date', req:true },
+        { key:'status', label:'상태', type:'select', opts:['게시','숨김'], req:true },
+        { key:'content', label:'후기 내용 (고객이 쓴 그대로)', type:'textarea', req:true, full:true },
+        { key:'images', label:'사진 (선택, 카톡으로 받은 사진)', type:'images', full:true }
+      ],
+      defaults: function(){ return { id:core.newId('r'), name:'', type:'내폰팔기', rating:'5', date:new Date().toISOString().slice(0, 10), status:'게시', content:'', images:[] }; }
     }
+  };
+  /* 이름 가리기: 김영수 -> 김*수, 김수 -> 김*, 남궁민수 -> 남**수. 이미 * 가 있으면 그대로 */
+  core.maskName = function(name){
+    var c = Array.from(String(name || '').trim());
+    if (!c.length || c.indexOf('*') !== -1) return c.join('');
+    if (c.length <= 2) return c[0] + '*';
+    return c[0] + new Array(c.length - 1).join('*') + c[c.length - 1];
   };
   core.getPath = function(obj, path){ return path.split('.').reduce(function(o, k){ return o == null ? undefined : o[k]; }, obj); };
   core.setPath = function(obj, path, val){ var ks = path.split('.'), o = obj; for (var i = 0; i < ks.length - 1; i++) { if (o[ks[i]] == null || typeof o[ks[i]] !== 'object') o[ks[i]] = {}; o = o[ks[i]]; } o[ks[ks.length - 1]] = val; };
@@ -236,7 +260,7 @@
     setCfg: function(c){ try { localStorage.setItem(CFG_KEY, JSON.stringify({ owner:c.owner, repo:c.repo, branch:c.branch })); } catch (e) {} }
   };
 
-  var state = { cfg:null, client:null, data:{}, sha:{}, dirty:{ products:false, buyback:false, plans:false }, tab:'products', busy:false };
+  var state = { cfg:null, client:null, data:{}, sha:{}, dirty:{}, tab:'products', busy:false };
   var previews = {}; /* 업로드 직후 미리보기용 data URL (path -> dataUrl) */
 
   /* ---------- 토스트 ---------- */
@@ -275,13 +299,13 @@
   });
   $('#logoutBtn').addEventListener('click', function(){
     if (anyDirty() && !confirm('저장하지 않은 변경이 있습니다. 그래도 로그아웃할까요?')) return;
-    store.clearToken(); state.cfg = null; state.client = null; state.data = {}; state.sha = {}; state.dirty = { products:false, buyback:false, plans:false };
+    store.clearToken(); state.cfg = null; state.client = null; state.data = {}; state.sha = {}; state.dirty = {};
     appView.hidden = true; loginView.hidden = false; $('#adminMain').innerHTML = ''; updateDirtyUI();
     toast('로그아웃했습니다. 토큰을 삭제했습니다.');
   });
 
   /* ---------- 데이터 로드 ---------- */
-  var anyDirty = function(){ return state.dirty.products || state.dirty.buyback || state.dirty.plans; };
+  var anyDirty = function(){ return core.KEYS.some(function(k){ return state.dirty[k]; }); };
   var setDirty = function(key, v){ state.dirty[key] = v !== false; updateDirtyUI(); };
   var updateDirtyUI = function(){
     $$('[data-atab]').forEach(function(b){ b.classList.toggle('dirty', !!state.dirty[b.getAttribute('data-atab')]); });
@@ -290,7 +314,7 @@
   window.addEventListener('beforeunload', function(e){ if (anyDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
   var loadAll = function(){
-    var keys = ['products', 'buyback', 'plans'];
+    var keys = core.KEYS;
     toast('데이터를 불러오는 중...');
     return Promise.all(keys.map(function(k){ return core.loadData(state.client, k); })).then(function(res){
       res.forEach(function(r, i){ state.data[keys[i]] = r.data; state.sha[keys[i]] = r.sha; state.dirty[keys[i]] = false; });
@@ -310,7 +334,7 @@
     if (state.busy) return;
     var data = state.data[key];
     /* 저장 전 전체 유효성 */
-    var lists = key === 'products' ? [['products', data]] : key === 'buyback' ? [['buyback', data.items]] : [['mvno', data.mvno], ['prepaid', data.prepaid]];
+    var lists = key === 'products' || key === 'reviews' ? [[key, data]] : key === 'buyback' ? [['buyback', data.items]] : [['mvno', data.mvno], ['prepaid', data.prepaid]];
     for (var li = 0; li < lists.length; li++) {
       var kind = lists[li][0], arr = lists[li][1];
       for (var i = 0; i < arr.length; i++) { var errs = core.validate(kind, arr[i]); if (errs.length) { toast((arr[i].name || (i + 1) + '번째 항목') + ': ' + errs[0], 'err'); return; } }
@@ -327,7 +351,7 @@
 
   /* ---------- 패널 렌더 ---------- */
   var main = $('#adminMain');
-  var renderAll = function(){ main.innerHTML = ''; ['products', 'buyback', 'plans'].forEach(function(k){ main.appendChild(buildPanel(k)); }); showTab(state.tab); };
+  var renderAll = function(){ main.innerHTML = ''; core.KEYS.forEach(function(k){ main.appendChild(buildPanel(k)); }); showTab(state.tab); };
   var renderPanel = function(key){ var old = $('[data-apanel="' + key + '"]', main); var fresh = buildPanel(key); if (old) main.replaceChild(fresh, old); else main.appendChild(fresh); showTab(state.tab); };
   var showTab = function(key){
     state.tab = key;
@@ -362,6 +386,11 @@
       upd.addEventListener('input', function(){ state.data.buyback.updatedAt = upd.value.trim(); setDirty('buyback'); });
       p.appendChild(el('div', { class:'admin-inline' }, [el('b', { text:'시세 기준월' }), upd, el('span', { text:'(내폰팔기 페이지에 "2026-10 기준"처럼 표시)' })]));
       p.appendChild(buybackTable());
+    } else if (key === 'reviews') {
+      p.appendChild(bar('고객 후기', key, [addBtn('후기 추가', function(){ openEditor('reviews', null); })]));
+      p.appendChild(el('p', { class:'admin-hint', text:'후기 폼으로 받은 내용을 고치지 말고 그대로 옮겨 주세요. 상태가 "게시"인 후기만 사이트에 보이며, 위에서부터 순서대로 나옵니다(메인 화면에는 최대 8개). 이름은 저장할 때 자동으로 가려집니다. 연락처 같은 개인정보는 넣지 마세요.' }));
+      p.appendChild(el('p', { class:'admin-hint' }, ['손님에게 보낼 후기 링크: ', el('a', { href:core.REVIEW_FORM, target:'_blank', rel:'noopener', text:core.REVIEW_FORM }), ' (응답은 구글폼 "응답" 탭에서 확인)']));
+      p.appendChild(reviewsTable());
     } else {
       p.appendChild(bar('요금제 (알뜰폰 · 선불폰)', key, []));
       p.appendChild(el('p', { class:'admin-hint', text:'알뜰폰 요금제에 배지 "추천"을 넣으면 메인 화면 요금제 TOP과 히어로 카드에 우선 노출됩니다. 선불폰 요금은 통신망별 탭에 자동으로 나뉘어 표시됩니다.' }));
@@ -373,8 +402,8 @@
   };
 
   /* 공통 행 액션 (수정/위/아래/삭제) */
-  var listOf = function(kind){ return kind === 'products' ? state.data.products : kind === 'buyback' ? state.data.buyback.items : state.data.plans[kind]; };
-  var fileOf = function(kind){ return kind === 'products' ? 'products' : kind === 'buyback' ? 'buyback' : 'plans'; };
+  var listOf = function(kind){ return kind === 'products' || kind === 'reviews' ? state.data[kind] : kind === 'buyback' ? state.data.buyback.items : state.data.plans[kind]; };
+  var fileOf = function(kind){ return kind === 'products' || kind === 'reviews' || kind === 'buyback' ? kind : 'plans'; };
   var actions = function(kind, idx){
     var arr = listOf(kind);
     var move = function(d){ var j = idx + d; if (j < 0 || j >= arr.length) return; var t = arr[idx]; arr[idx] = arr[j]; arr[j] = t; setDirty(fileOf(kind)); renderPanel(fileOf(kind)); };
@@ -413,6 +442,24 @@
       ]);
     });
     return table(['사진', '상품명', '등급', '판매가', '상태', '배지', '사진 수', '등록일', '관리'], rows, '아직 상품이 없습니다. "상품 추가"를 눌러 첫 상품을 올려 보세요.');
+  };
+  var reviewsTable = function(){
+    var rows = state.data.reviews.map(function(r, i){
+      var th = r.images && r.images.length ? el('img', { class:'thumb', src:imgSrc(r.images[0]), alt:'' }) : el('span', { class:'thumb none' }, [icon('i-image')]);
+      var cls = function(){ return 'inline ' + (r.status === '게시' ? 'st-on' : 'st-hide'); };
+      var sel = el('select', { class:cls() }, ['게시', '숨김'].map(function(s){ var o = el('option', { value:s, text:s }); if (s === r.status) o.selected = true; return o; }));
+      sel.addEventListener('change', function(){ r.status = sel.value; setDirty('reviews'); sel.className = cls(); });
+      var cs = Array.from(String(r.content || ''));
+      return el('tr', null, [
+        el('td', null, [th]),
+        el('td', { class:'name' }, [cs.slice(0, 40).join('') + (cs.length > 40 ? '...' : ''), el('small', { text:[r.name, r.type].filter(Boolean).join(' · ') })]),
+        el('td', { text:'별 ' + (r.rating || '') }),
+        el('td', null, [sel]),
+        el('td', { text:r.date || '' }),
+        actions('reviews', i)
+      ]);
+    });
+    return table(['사진', '내용', '별점', '상태', '날짜', '관리'], rows, '아직 후기가 없습니다. 후기 폼 응답이 오면 "후기 추가"로 옮겨 주세요.');
   };
   var buybackTable = function(){
     var rows = state.data.buyback.items.map(function(b, i){
@@ -507,6 +554,7 @@
       else if (f.type === 'tags') core.setPath(d, f.key, core.splitTags(raw));
       else core.setPath(d, f.key, String(raw).trim());
     });
+    if (editing.kind === 'reviews') d.name = core.maskName(d.name);
     return d;
   };
   $('#editApply').addEventListener('click', function(){
@@ -568,7 +616,7 @@
         var chain = Promise.resolve();
         files.forEach(function(f){
           chain = chain.then(function(){ return resizeImage(f, 1200, 0.85); }).then(function(r){
-            var path = core.nextImageName(editing.draft.id, imgs);
+            var path = core.nextImageName(editing.draft.id, imgs, core.SCHEMA[editing.kind].imageDir);
             return core.uploadImage(state.client, path, r.base64).then(function(){ previews[path] = r.dataUrl; imgs.push(path); draw(); });
           });
         });

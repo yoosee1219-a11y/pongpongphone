@@ -375,6 +375,51 @@
     document.addEventListener('visibilitychange', function(){ document.hidden ? self.stop() : self.restart(); });
   };
 
+  /* ---------- 고객 후기 (data/reviews.js, 상태 "게시"만). 없으면 기존 "준비 중" 카드 유지 ---------- */
+  (function(){
+    var posted = (PPP.reviews || []).filter(function(r){ return r && r.status === '게시' && r.content; });
+    if (!posted.length) return;
+    var mk = function(tag, cls, text){ var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+    var svgUse = function(id, cls){ var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', cls || 'ic'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = '<use href="#' + id + '"/>'; return s; };
+    var stars = function(n){ var w = mk('span', 'rv-stars'); w.setAttribute('aria-label', '별점 ' + n + '점'); for (var i = 1; i <= 5; i++) { var s = svgUse('i-star', 'ic ic-fill'); if (i > n) s.classList.add('off'); w.appendChild(s); } return w; };
+    var sellish = function(t){ return t === '내폰팔기' || t === '내폰사기'; };
+
+    var grid = $('.rgrid');
+    if (grid) {
+      grid.innerHTML = '';
+      posted.forEach(function(r){
+        var a = mk('article', 'rph real');
+        if (r.images && r.images.length) { var box = mk('div', 'img'), im = mk('img'); im.src = r.images[0]; im.alt = r.type + ' 후기 사진'; im.loading = 'lazy'; box.appendChild(im); a.appendChild(box); }
+        var body = mk('div', 'body');
+        body.appendChild(mk('span', 'tag ' + (sellish(r.type) ? 'sell' : 'plan'), r.type));
+        body.appendChild(stars(Number(r.rating) || 5));
+        body.appendChild(mk('p', null, r.content));
+        var t = mk('time', null, [r.name, r.date].filter(Boolean).join(' · ')); if (r.date) t.setAttribute('datetime', r.date);
+        body.appendChild(t); a.appendChild(body); grid.appendChild(a);
+      });
+      var cnt = $('.rv-head .cnt'); if (cnt) { cnt.textContent = '총 '; cnt.appendChild(mk('b', null, String(posted.length))); cnt.appendChild(document.createTextNode('건')); }
+      var pager = $('.pager'); if (pager) pager.style.display = 'none'; /* shortcut: 페이지 나누기 없이 전부 표시, 후기가 수십 개 넘으면 페이지 나누기 추가 */
+    }
+
+    var track = $('#reviewCar .car-track');
+    if (track) {
+      track.innerHTML = '';
+      posted.filter(function(r){ return sellish(r.type); }).concat(posted.filter(function(r){ return !sellish(r.type); })).slice(0, 8).forEach(function(r){
+        var c = mk('article', 'rcard');
+        c.appendChild(mk('div', 'who', [r.name, r.type].filter(Boolean).join(' | ')));
+        var th = mk('span', 'thumb');
+        if (r.images && r.images.length) { var im = mk('img'); im.src = r.images[0]; im.alt = ''; im.loading = 'lazy'; th.appendChild(im); } else th.appendChild(svgUse('i-device'));
+        c.appendChild(th); c.appendChild(mk('p', null, r.content)); track.appendChild(c);
+      });
+      var pill = $('.reviews .stars');
+      if (pill) {
+        var avg = posted.reduce(function(s, r){ return s + (Number(r.rating) || 5); }, 0) / posted.length;
+        var st = $('.st', pill); if (st) st.classList.add('on');
+        pill.lastChild.textContent = '평균 ' + avg.toFixed(1) + ' · 후기 ' + posted.length + '건';
+      }
+    }
+  })();
+
   var heroCar = $('#heroCar'); if (heroCar && $('.car-track', heroCar) && $('.car-track', heroCar).children.length) new Carousel(heroCar, { center:true, autoplay:2600 });
   var bannerCar = $('#bannerCar'); if (bannerCar) new Carousel(bannerCar, { autoplay:4500, dots:$('#bannerDots') });
   var reviewCar = $('#reviewCar'); if (reviewCar) new Carousel(reviewCar, { autoplay:0, prev:$('#rvPrev'), next:$('#rvNext') });
